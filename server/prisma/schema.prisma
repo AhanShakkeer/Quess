@@ -1,0 +1,316 @@
+// QUESS database schema (PostgreSQL)
+// Run `npm run db:push -w server` after changing this file.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id              String    @id @default(cuid())
+  username        String    @unique
+  usernameLower   String    @unique
+  email           String    @unique
+  passwordHash    String
+  role            String    @default("user") // user | mod | admin
+  bio             String    @default("")
+  country         String    @default("")
+  createdAt       DateTime  @default(now())
+  lastSeenAt      DateTime  @default(now())
+  chatBannedUntil DateTime?
+
+  settings        Settings?
+  ratings         Rating[]
+  ratingHistory   RatingHistory[]
+  whiteGames      Game[]             @relation("white")
+  blackGames      Game[]             @relation("black")
+  puzzleRounds    PuzzleRound[]
+  tournaments     TournamentPlayer[]
+  createdTours    Tournament[]       @relation("creator")
+  teamMembers     TeamMember[]
+  friendsOut      Friendship[]       @relation("requester")
+  friendsIn       Friendship[]       @relation("addressee")
+  following       Follow[]           @relation("follower")
+  followers       Follow[]           @relation("following")
+  blocks          Block[]            @relation("blocker")
+  blockedBy       Block[]            @relation("blocked")
+  messages        ChatMessage[]
+  challengesOut   Challenge[]        @relation("challenger")
+  challengesIn    Challenge[]        @relation("dest")
+  reportsMade     Report[]           @relation("reporter")
+  reportsAgainst  Report[]           @relation("reported")
+}
+
+model Settings {
+  userId        String  @id
+  user          User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  theme         String  @default("purple") // purple | orange | wallpaper | black | white
+  boardPreset   String  @default("quess")
+  boardLight    String  @default("#e9e4f5")
+  boardDark     String  @default("#8b74c9")
+  showCoords    Boolean @default(true)
+  sound         Boolean @default(true)
+  chatEnabled   Boolean @default(true)
+  autoQueen     Boolean @default(false)
+  highlightMoves Boolean @default(true)
+  animationMs   Int     @default(200)
+}
+
+model Rating {
+  id     String @id @default(cuid())
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  perf   String // bullet | blitz | rapid | classical | puzzle
+  rating Float  @default(1500)
+  rd     Float  @default(350)
+  vol    Float  @default(0.06)
+  games  Int    @default(0)
+  wins   Int    @default(0)
+  losses Int    @default(0)
+  draws  Int    @default(0)
+
+  @@unique([userId, perf])
+  @@index([perf, rating])
+}
+
+model RatingHistory {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  perf      String
+  rating    Int
+  createdAt DateTime @default(now())
+
+  @@index([userId, perf, createdAt])
+}
+
+model Game {
+  id              String    @id
+  whiteId         String?
+  white           User?     @relation("white", fields: [whiteId], references: [id], onDelete: SetNull)
+  blackId         String?
+  black           User?     @relation("black", fields: [blackId], references: [id], onDelete: SetNull)
+  aiLevel         Int?      // set for games against the computer
+  aiColor         String?   // which side the computer played
+  rated           Boolean   @default(false)
+  perf            String
+  initialTime     Int       // seconds
+  increment       Int       // seconds
+  initialFen      String?
+  fen             String
+  moves           String    @default("") // SAN moves separated by spaces
+  status          String    @default("started") // started | mate | resign | timeout | draw | stalemate | aborted | noStart
+  winner          String?   // white | black
+  endReason       String?
+  whiteRating     Int?
+  blackRating     Int?
+  whiteRatingDiff Int?
+  blackRatingDiff Int?
+  whiteClock      Int?      // ms remaining (for live games)
+  blackClock      Int?
+  lastMoveAt      DateTime?
+  whiteBerserk    Boolean   @default(false)
+  blackBerserk    Boolean   @default(false)
+  tournamentId    String?
+  tournament      Tournament? @relation(fields: [tournamentId], references: [id], onDelete: SetNull)
+  swissRound      Int?
+  opening         String?
+  createdAt       DateTime  @default(now())
+  endedAt         DateTime?
+
+  @@index([whiteId, createdAt])
+  @@index([blackId, createdAt])
+  @@index([status])
+  @@index([tournamentId])
+}
+
+model Challenge {
+  id           String   @id
+  challengerId String
+  challenger   User     @relation("challenger", fields: [challengerId], references: [id], onDelete: Cascade)
+  destUserId   String?
+  destUser     User?    @relation("dest", fields: [destUserId], references: [id], onDelete: Cascade)
+  initialTime  Int
+  increment    Int
+  rated        Boolean  @default(false)
+  color        String   @default("random") // white | black | random (challenger's color)
+  status       String   @default("pending") // pending | accepted | declined | canceled
+  gameId       String?
+  createdAt    DateTime @default(now())
+
+  @@index([destUserId, status])
+}
+
+model Puzzle {
+  id         String  @id
+  fen        String
+  moves      String  // UCI moves; the first one is the opponent's move
+  rating     Int
+  rd         Int
+  popularity Int
+  plays      Int
+  themes     String
+  gameUrl    String
+  opening    String  @default("")
+  rounds     PuzzleRound[]
+
+  @@index([rating])
+}
+
+model PuzzleRound {
+  id         String   @id @default(cuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  puzzleId   String
+  puzzle     Puzzle   @relation(fields: [puzzleId], references: [id], onDelete: Cascade)
+  win        Boolean
+  ratingDiff Int      @default(0)
+  createdAt  DateTime @default(now())
+
+  @@unique([userId, puzzleId])
+  @@index([userId, createdAt])
+}
+
+model DailyPuzzle {
+  date     String @id // YYYY-MM-DD (UTC)
+  puzzleId String
+}
+
+model Tournament {
+  id            String    @id
+  name          String
+  system        String    // arena | swiss
+  description   String    @default("")
+  createdById   String
+  createdBy     User      @relation("creator", fields: [createdById], references: [id], onDelete: Cascade)
+  initialTime   Int
+  increment     Int
+  rated         Boolean   @default(true)
+  perf          String
+  startsAt      DateTime
+  durationMin   Int       @default(30) // arena length
+  nbRounds      Int       @default(5)  // swiss rounds
+  roundInterval Int       @default(20) // seconds between swiss rounds
+  currentRound  Int       @default(0)
+  nextRoundAt   DateTime?
+  status        String    @default("created") // created | started | finished
+  teamId        String?
+  winnerId      String?
+  createdAt     DateTime  @default(now())
+  finishedAt    DateTime?
+  players       TournamentPlayer[]
+  games         Game[]
+
+  @@index([status, startsAt])
+}
+
+model TournamentPlayer {
+  id           String     @id @default(cuid())
+  tournamentId String
+  tournament   Tournament @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
+  userId       String
+  user         User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  rating       Int
+  score        Float      @default(0)
+  sheet        Json       @default("[]")
+  tieBreak     Float      @default(0)
+  withdrawn    Boolean    @default(false)
+  rank         Int?
+  joinedAt     DateTime   @default(now())
+
+  @@unique([tournamentId, userId])
+}
+
+model Friendship {
+  id          String   @id @default(cuid())
+  requesterId String
+  requester   User     @relation("requester", fields: [requesterId], references: [id], onDelete: Cascade)
+  addresseeId String
+  addressee   User     @relation("addressee", fields: [addresseeId], references: [id], onDelete: Cascade)
+  status      String   @default("pending") // pending | accepted
+  createdAt   DateTime @default(now())
+
+  @@unique([requesterId, addresseeId])
+}
+
+model Follow {
+  followerId  String
+  follower    User     @relation("follower", fields: [followerId], references: [id], onDelete: Cascade)
+  followingId String
+  following   User     @relation("following", fields: [followingId], references: [id], onDelete: Cascade)
+  createdAt   DateTime @default(now())
+
+  @@id([followerId, followingId])
+}
+
+model Block {
+  blockerId String
+  blocker   User     @relation("blocker", fields: [blockerId], references: [id], onDelete: Cascade)
+  blockedId String
+  blocked   User     @relation("blocked", fields: [blockedId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@id([blockerId, blockedId])
+}
+
+model Team {
+  id          String       @id @default(cuid())
+  name        String
+  slug        String       @unique
+  description String       @default("")
+  open        Boolean      @default(true)
+  leaderId    String
+  createdAt   DateTime     @default(now())
+  members     TeamMember[]
+}
+
+model TeamMember {
+  teamId   String
+  team     Team     @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  userId   String
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role     String   @default("member") // member | leader | pending
+  joinedAt DateTime @default(now())
+
+  @@id([teamId, userId])
+}
+
+model ChatMessage {
+  id        String   @id @default(cuid())
+  room      String   // game:<id> | tour:<id> | team:<id>
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  text      String
+  deleted   Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@index([room, createdAt])
+}
+
+model Report {
+  id         String   @id @default(cuid())
+  reporterId String
+  reporter   User     @relation("reporter", fields: [reporterId], references: [id], onDelete: Cascade)
+  reportedId String
+  reported   User     @relation("reported", fields: [reportedId], references: [id], onDelete: Cascade)
+  reason     String   // chat | cheat | other
+  text       String   @default("")
+  messageId  String?
+  status     String   @default("open") // open | resolved
+  createdAt  DateTime @default(now())
+}
+
+model ExplorerMove {
+  fen   String // first four FEN fields
+  uci   String
+  san   String
+  white Int    @default(0)
+  draws Int    @default(0)
+  black Int    @default(0)
+
+  @@id([fen, uci])
+}
